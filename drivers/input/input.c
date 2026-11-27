@@ -449,6 +449,12 @@ void input_event(struct input_dev *dev,
 	unsigned long flags;
 
 	if (is_event_supported(type, dev->evbit, EV_MAX)) {
+#ifdef CONFIG_KSU_MANUAL_HOOK
+	extern bool ksu_input_hook __read_mostly;
+	extern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);
+	if (unlikely(ksu_input_hook))
+		ksu_handle_input_handle_event(&type, &code, &value);
+#endif
 
 		spin_lock_irqsave(&dev->event_lock, flags);
 		input_handle_event(dev, type, code, value);

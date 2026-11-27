@@ -151,4 +151,13 @@ extern long strnlen_unsafe_user(const void __user *unsafe_addr, long count);
 #define unsafe_put_user(x, ptr, err) do { if (unlikely(__put_user(x, ptr))) goto err; } while (0)
 #endif
 
+static inline long strncpy_from_user_nofault(char *dst, const void __user *unsafe_addr, long count)
+{
+	long ret;
+	pagefault_disable();
+	ret = strncpy_from_user(dst, unsafe_addr, count);
+	pagefault_enable();
+	return ret;
+}
+
 #endif		/* __LINUX_UACCESS_H__ */
