@@ -1067,6 +1067,28 @@ static int clk_osm_read_lut(struct platform_device *pdev, struct clk_osm *c)
 			j = i;
 	}
 
+	/* Add 2995.2 MHz (~3.0 GHz, lval=156) overclock step to Gold cluster */
+	if (c->cluster_num == 2 && j > 0 && j + 2 < OSM_TABLE_SIZE) {
+		u32 prev_freq_reg = clk_osm_read_reg(c, FREQ_REG + (j - 1) * OSM_REG_SIZE);
+		u32 prev_volt_reg = clk_osm_read_reg(c, VOLT_REG + (j - 1) * OSM_REG_SIZE);
+		u32 oc_lval = 2995200000UL / XO_RATE; /* 156 * 19.2 MHz = 2995.2 MHz */
+		u32 oc_freq_reg = (prev_freq_reg & ~GENMASK(7, 0)) | (oc_lval & GENMASK(7, 0));
+
+		clk_osm_write_reg(c, oc_freq_reg, FREQ_REG + j * OSM_REG_SIZE);
+		clk_osm_write_reg(c, prev_volt_reg, VOLT_REG + j * OSM_REG_SIZE);
+		/* Repeat OC entry at j+1 so osm_cpufreq_cpu_init detects end-of-table */
+		clk_osm_write_reg(c, oc_freq_reg, FREQ_REG + (j + 1) * OSM_REG_SIZE);
+		clk_osm_write_reg(c, prev_volt_reg, VOLT_REG + (j + 1) * OSM_REG_SIZE);
+		clk_osm_mb(c);
+
+		c->osm_table[j].lval = oc_lval;
+		c->osm_table[j].ccount = c->osm_table[j - 1].ccount;
+		c->osm_table[j].frequency = XO_RATE * oc_lval;
+		c->osm_table[j].virtual_corner = c->osm_table[j - 1].virtual_corner;
+		c->osm_table[j].open_loop_volt = c->osm_table[j - 1].open_loop_volt;
+		j++;
+	}
+
 	osm_clks_init[c->cluster_num].rate_max = devm_kcalloc(&pdev->dev,
 						 j, sizeof(unsigned long),
 						       GFP_KERNEL);
