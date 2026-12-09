@@ -93,7 +93,7 @@ cleanup_alloc:
 
 	/* Return deferrals */
 	if (ret == -EPROBE_DEFER)
-		return ret;
+		return 0; /* allow missing optional pinctrl */
 	/* Return serious errors */
 	if (ret == -EINVAL)
 		return ret;
