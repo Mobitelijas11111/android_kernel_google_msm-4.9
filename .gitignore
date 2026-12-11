@@ -124,3 +124,10 @@ kernel/configs/android-*.cfg
 #/techpack/audio
 out/
 out/
+
+# MidnightKernel toolchains and build artifacts
+/clang/
+/clang-aosp/
+/gcc64/
+/gcc32/
+/build.log
