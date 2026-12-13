@@ -63,9 +63,14 @@ else
 fi
 
 echo "[+] Building $VARIANT_NAME for $DEVICE (branch: $BRANCH)..."
-git checkout "$BRANCH"
+CURRENT_BRANCH="$(git rev-parse --abbrev-ref HEAD)"
+if [ "$CURRENT_BRANCH" != "$BRANCH" ]; then
+    git checkout "$BRANCH"
+fi
 
-rm -rf out
+if [ -d out ]; then
+    find out -maxdepth 1 -mindepth 1 ! -name target -exec rm -rf {} +
+fi
 make O=out ARCH=arm64 b1c1_defconfig
 
 if [[ "$KSU_CHOICE" =~ ^[Yy]$ ]]; then
@@ -99,14 +104,22 @@ make -j$(nproc) O=out ARCH=arm64 \
 
 echo "[+] Packaging AnyKernel3 zip for $DEVICE..."
 mkdir -p "$OUT_ZIPS"
-cp "$KERNEL_DIR/out/arch/arm64/boot/Image.lz4" "$AK_DIR/"
-sed -i "s/kernel.string=.*/kernel.string=${VARIANT_NAME}🌟/" "$AK_DIR/anykernel.sh"
-sed -i "s/device.name1=.*/device.name1=${DEVICE}/" "$AK_DIR/anykernel.sh"
-sed -i "s/device.name2=.*/device.name2=/" "$AK_DIR/anykernel.sh"
+AK_STAGE="$(mktemp -d)"
+trap 'rm -rf "$AK_STAGE"' EXIT
+cp -a "$AK_DIR"/. "$AK_STAGE/"
+if [ -f "$KERNEL_DIR/out/arch/arm64/boot/Image.lz4-dtb" ]; then
+    cp "$KERNEL_DIR/out/arch/arm64/boot/Image.lz4-dtb" "$AK_STAGE/"
+else
+    cp "$KERNEL_DIR/out/arch/arm64/boot/Image.lz4" "$AK_STAGE/"
+fi
+sed -i "s/kernel.string=.*/kernel.string=${VARIANT_NAME}🌟/" "$AK_STAGE/anykernel.sh"
+sed -i "s/device.name1=.*/device.name1=${DEVICE}/" "$AK_STAGE/anykernel.sh"
+sed -i "s/device.name2=.*/device.name2=/" "$AK_STAGE/anykernel.sh"
 
-cd "$AK_DIR"
-zip -r9 "$OUT_ZIPS/$ZIP_NAME" * -x .git README.md *placeholder
-rm -f "$AK_DIR/Image.lz4"
+cd "$AK_STAGE"
+zip -r9 "$OUT_ZIPS/$ZIP_NAME" * -x .git README.md '*placeholder'
+cd "$KERNEL_DIR"
+rm -rf "$AK_STAGE"
 
 echo "=========================================="
 echo "Built successfully: the files are in $OUT_ZIPS/$ZIP_NAME"
