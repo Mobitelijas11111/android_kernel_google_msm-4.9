@@ -1086,6 +1086,7 @@ static int clk_osm_read_lut(struct platform_device *pdev, struct clk_osm *c)
 		c->osm_table[j].frequency = XO_RATE * oc_lval;
 		c->osm_table[j].virtual_corner = c->osm_table[j - 1].virtual_corner;
 		c->osm_table[j].open_loop_volt = c->osm_table[j - 1].open_loop_volt;
+		c->osm_table[j + 1] = c->osm_table[j];
 		j++;
 	}
 
