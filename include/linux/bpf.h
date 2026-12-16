@@ -22,6 +22,8 @@ struct perf_event;
 struct bpf_map;
 struct btf;
 struct btf_type;
+struct vm_area_struct;
+struct poll_table_struct;
 
 static inline bool bpf_capable(void)
 {
@@ -77,6 +79,9 @@ struct bpf_map_ops {
 				union bpf_attr __user *uattr);
 	int (*map_delete_batch)(struct bpf_map *map, const union bpf_attr *attr,
 				union bpf_attr __user *uattr);
+	int (*map_mmap)(struct bpf_map *map, struct vm_area_struct *vma);
+	unsigned int (*map_poll)(struct bpf_map *map, struct file *filp,
+				 struct poll_table_struct *pts);
 	const char * const map_btf_name;
 	int *map_btf_id;
 };
@@ -106,6 +111,7 @@ struct bpf_map {
 	bool unpriv_array;
 	bool bypass_spec_v1;
 	bool frozen; /* write-once; write-protected by freeze_mutex */
+	u32 writecnt; /* number of write-capable mmap mappings */
 	char name[BPF_OBJ_NAME_LEN];
 
 	/* 2nd cacheline with misc members to avoid false sharing
@@ -188,6 +194,11 @@ enum bpf_arg_type {
 	ARG_PTR_TO_CTX_OR_NULL,	/* pointer to context or NULL */
 	ARG_ANYTHING,		/* any (initialized) argument is ok */
 	ARG_PTR_TO_SOCK_COMMON,	/* pointer to sock_common */
+	ARG_PTR_TO_MEM,		/* pointer to valid memory */
+	ARG_CONST_SIZE,		/* number of bytes accessed from memory */
+	ARG_CONST_SIZE_OR_ZERO,	/* number of bytes accessed from memory or 0 */
+	ARG_PTR_TO_ALLOC_MEM,	/* pointer to dynamically allocated memory */
+	ARG_CONST_ALLOC_SIZE_OR_ZERO, /* number of bytes allocated or 0 */
 };
 
 /* type of values returned from helper functions */
@@ -195,6 +206,7 @@ enum bpf_return_type {
 	RET_INTEGER,			/* function returns integer */
 	RET_VOID,			/* function doesn't return anything */
 	RET_PTR_TO_MAP_VALUE_OR_NULL,	/* returns a pointer to map elem value or NULL */
+	RET_PTR_TO_ALLOC_MEM_OR_NULL,	/* returns a pointer to dynamically allocated memory or NULL */
 };
 
 /* eBPF function prototype used by verifier to allow BPF_CALLs from eBPF programs
@@ -257,6 +269,8 @@ enum bpf_reg_type {
 	PTR_TO_SOCKET,		/* reg points to struct bpf_sock */
 	PTR_TO_SOCK_COMMON,	/* reg points to sock_common */
 	PTR_TO_SOCK_COMMON_OR_NULL, /* reg points to sock_common or NULL */
+	PTR_TO_ALLOC_MEM,	/* reg points to dynamically allocated memory */
+	PTR_TO_ALLOC_MEM_OR_NULL, /* reg points to dynamically allocated memory or NULL */
 };
 
 struct bpf_insn_access_aux {
@@ -666,6 +680,13 @@ extern const struct bpf_func_proto bpf_skb_vlan_pop_proto;
 extern const struct bpf_func_proto bpf_get_stackid_proto;
 extern const struct bpf_func_proto bpf_get_numa_node_id_proto;
 extern const struct bpf_func_proto bpf_ktime_get_coarse_ns_proto;
+extern const struct bpf_func_proto bpf_ringbuf_output_proto;
+extern const struct bpf_func_proto bpf_ringbuf_reserve_proto;
+extern const struct bpf_func_proto bpf_ringbuf_submit_proto;
+extern const struct bpf_func_proto bpf_ringbuf_discard_proto;
+extern const struct bpf_func_proto bpf_ringbuf_query_proto;
+
+extern const struct bpf_map_ops ringbuf_map_ops;
 
 const struct bpf_func_proto *bpf_base_func_proto(enum bpf_func_id func_id);
 

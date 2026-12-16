@@ -28,6 +28,12 @@ struct bpf_reg_state {
 			u16 range;
 		};
 
+		/* valid when type == PTR_TO_MEM* | PTR_TO_ALLOC_MEM* */
+		struct {
+			u32 mem_size;
+			s32 mem_off;
+		};
+
 		/* valid when type == CONST_PTR_TO_MAP | PTR_TO_MAP_VALUE |
 		 *   PTR_TO_MAP_VALUE_OR_NULL
 		 */
@@ -51,6 +57,8 @@ enum bpf_stack_slot_type {
 
 #define BPF_REG_SIZE 8	/* size of eBPF register in bytes */
 
+#define BPF_MAX_ACQUIRED_REFS 8
+
 /* state of the program:
  * type of all registers and stack info
  */
@@ -58,6 +66,8 @@ struct bpf_verifier_state {
 	struct bpf_reg_state regs[MAX_BPF_REG];
 	u8 stack_slot_type[MAX_BPF_STACK];
 	struct bpf_reg_state spilled_regs[MAX_BPF_STACK / BPF_REG_SIZE];
+	u32 refs[BPF_MAX_ACQUIRED_REFS];
+	u8 nr_refs;
 };
 
 /* linked list of verifier states used to prune search */
