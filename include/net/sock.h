@@ -390,15 +390,14 @@ struct sock {
 	 * Because of non atomicity rules, all
 	 * changes are protected by socket lock.
 	 */
-	kmemcheck_bitfield_begin(flags);
-	unsigned int		sk_padding : 2,
+	u8			sk_padding : 1,
+				sk_kern_sock : 1,
 				sk_no_check_tx : 1,
 				sk_no_check_rx : 1,
-				sk_userlocks : 4,
-				sk_protocol  : 8,
-				sk_type      : 16;
+				sk_userlocks : 4;
+	u8			sk_protocol;
 #define SK_PROTOCOL_MAX U8_MAX
-	kmemcheck_bitfield_end(flags);
+	u16			sk_type;
 
 	int			sk_wmem_queued;
 	gfp_t			sk_allocation;
@@ -990,6 +989,9 @@ static inline void sk_prot_clear_nulls(struct sock *sk, int size)
 struct proto {
 	void			(*close)(struct sock *sk,
 					long timeout);
+	int			(*pre_connect)(struct sock *sk,
+					struct sockaddr *uaddr,
+					int addr_len);
 	int			(*connect)(struct sock *sk,
 					struct sockaddr *uaddr,
 					int addr_len);
@@ -2347,5 +2349,11 @@ extern __u32 sysctl_rmem_default;
 
 int sockev_register_notify(struct notifier_block *nb);
 int sockev_unregister_notify(struct notifier_block *nb);
+
+/* Flags for __inet_bind() and __inet6_bind() */
+#define BIND_WITH_LOCK			(1 << 0)
+#define BIND_FROM_BPF			(1 << 1)
+#define BIND_NO_CAP_NET_BIND_SERVICE	(1 << 2)
+#define BIND_FORCE_ADDRESS_NO_PORT	(1 << 3)
 
 #endif	/* _SOCK_H */

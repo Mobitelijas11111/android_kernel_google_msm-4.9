@@ -1240,6 +1240,66 @@ int bpf_prog_array_copy(struct bpf_prog_array __rcu *old_array,
 	return 0;
 }
 
+int bpf_prog_array_length(struct bpf_prog_array __rcu *progs)
+{
+	struct bpf_prog **prog;
+	u32 cnt = 0;
+
+	if (!progs)
+		return 0;
+
+	for (prog = ((struct bpf_prog_array *)progs)->progs; *prog; prog++)
+		if (*prog != &dummy_bpf_prog.prog)
+			cnt++;
+	return cnt;
+}
+
+bool bpf_prog_array_is_empty(struct bpf_prog_array __rcu *progs)
+{
+	struct bpf_prog **prog;
+
+	if (!progs)
+		return true;
+
+	for (prog = ((struct bpf_prog_array *)progs)->progs; *prog; prog++)
+		if (*prog != &dummy_bpf_prog.prog)
+			return false;
+	return true;
+}
+
+int bpf_prog_array_copy_to_user(struct bpf_prog_array __rcu *progs,
+				__u32 __user *prog_ids, u32 cnt)
+{
+	struct bpf_prog **prog;
+	unsigned long err = 0;
+	bool nospc;
+	u32 *ids;
+	u32 i = 0;
+
+	ids = kcalloc(cnt, sizeof(u32), GFP_USER | __GFP_NOWARN);
+	if (!ids)
+		return -ENOMEM;
+
+	for (prog = ((struct bpf_prog_array *)progs)->progs; *prog; prog++) {
+		if (*prog == &dummy_bpf_prog.prog)
+			continue;
+		ids[i] = (*prog)->aux->id;
+		if (++i == cnt) {
+			prog++;
+			break;
+		}
+	}
+	nospc = !!(*prog);
+
+	err = copy_to_user(prog_ids, ids, cnt * sizeof(u32));
+	kfree(ids);
+	if (err)
+		return -EFAULT;
+	if (nospc)
+		return -ENOSPC;
+	return 0;
+}
+
 static void bpf_prog_free_deferred(struct work_struct *work)
 {
 	struct bpf_prog_aux *aux;

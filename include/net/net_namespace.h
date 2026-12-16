@@ -145,6 +145,7 @@ struct net {
 #endif
 	struct sock		*diag_nlsk;
 	atomic_t		fnhe_genid;
+	u64			net_cookie;
 };
 
 #include <linux/seq_file_net.h>
