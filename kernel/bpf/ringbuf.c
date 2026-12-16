@@ -241,6 +241,7 @@ const struct bpf_map_ops ringbuf_map_ops = {
 	.map_update_elem = ringbuf_map_update_elem,
 	.map_delete_elem = ringbuf_map_delete_elem,
 	.map_get_next_key = ringbuf_map_get_next_key,
+	.map_check_btf = map_check_no_btf,
 };
 
 static size_t bpf_ringbuf_rec_pg_off(struct bpf_ringbuf *rb,
