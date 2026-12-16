@@ -238,7 +238,7 @@ static const char *const bpf_class_string[] = {
 	[BPF_STX]   = "stx",
 	[BPF_ALU]   = "alu",
 	[BPF_JMP]   = "jmp",
-	[BPF_RET]   = "BUG",
+	[BPF_JMP32] = "jmp32",
 	[BPF_ALU64] = "alu64",
 };
 
@@ -270,11 +270,15 @@ static const char *const bpf_jmp_string[16] = {
 	[BPF_JA >> 4]   = "jmp",
 	[BPF_JEQ >> 4]  = "==",
 	[BPF_JGT >> 4]  = ">",
+	[BPF_JLT >> 4]  = "<",
 	[BPF_JGE >> 4]  = ">=",
+	[BPF_JLE >> 4]  = "<=",
 	[BPF_JSET >> 4] = "&",
 	[BPF_JNE >> 4]  = "!=",
 	[BPF_JSGT >> 4] = "s>",
+	[BPF_JSLT >> 4] = "s<",
 	[BPF_JSGE >> 4] = "s>=",
+	[BPF_JSLE >> 4] = "s<=",
 	[BPF_CALL >> 4] = "call",
 	[BPF_EXIT >> 4] = "exit",
 };
@@ -361,7 +365,7 @@ static void print_bpf_insn(const struct bpf_verifier_env *env,
 			verbose("BUG_ld_%02x\n", insn->code);
 			return;
 		}
-	} else if (class == BPF_JMP) {
+	} else if (class == BPF_JMP || class == BPF_JMP32) {
 		u8 opcode = BPF_OP(insn->code);
 
 		if (opcode == BPF_CALL) {
@@ -372,13 +376,16 @@ static void print_bpf_insn(const struct bpf_verifier_env *env,
 		} else if (insn->code == (BPF_JMP | BPF_EXIT)) {
 			verbose("(%02x) exit\n", insn->code);
 		} else if (BPF_SRC(insn->code) == BPF_X) {
-			verbose("(%02x) if r%d %s r%d goto pc%+d\n",
-				insn->code, insn->dst_reg,
+			verbose("(%02x) if %sr%d %s %sr%d goto pc%+d\n",
+				insn->code, class == BPF_JMP32 ? "(u32) " : "",
+				insn->dst_reg,
 				bpf_jmp_string[BPF_OP(insn->code) >> 4],
+				class == BPF_JMP32 ? "(u32) " : "",
 				insn->src_reg, insn->off);
 		} else {
-			verbose("(%02x) if r%d %s 0x%x goto pc%+d\n",
-				insn->code, insn->dst_reg,
+			verbose("(%02x) if %sr%d %s 0x%x goto pc%+d\n",
+				insn->code, class == BPF_JMP32 ? "(u32) " : "",
+				insn->dst_reg,
 				bpf_jmp_string[BPF_OP(insn->code) >> 4],
 				insn->imm, insn->off);
 		}
@@ -791,6 +798,18 @@ static int check_mem_access(struct bpf_verifier_env *env, int insn_idx, u32 regn
 
 	if (reg->type == PTR_TO_MAP_VALUE ||
 	    reg->type == PTR_TO_MAP_VALUE_ADJ) {
+		struct bpf_map *map = reg->map_ptr;
+
+		if (t == BPF_WRITE &&
+		    !(bpf_map_flags_to_cap(map) & FMODE_CAN_WRITE)) {
+			verbose("write into map forbidden\n");
+			return -EACCES;
+		}
+		if (t == BPF_READ &&
+		    !(bpf_map_flags_to_cap(map) & FMODE_CAN_READ)) {
+			verbose("read from map forbidden\n");
+			return -EACCES;
+		}
 		if (t == BPF_WRITE && value_regno >= 0 &&
 		    is_pointer_value(env, value_regno)) {
 			verbose("R%d leaks addr into map\n", value_regno);
@@ -1170,6 +1189,15 @@ static int check_map_func_compatibility(struct bpf_map *map, int func_id)
 	case BPF_FUNC_current_task_under_cgroup:
 	case BPF_FUNC_skb_under_cgroup:
 		if (map->map_type != BPF_MAP_TYPE_CGROUP_ARRAY)
+			goto error;
+		break;
+	case BPF_FUNC_map_lookup_elem:
+		if (!(bpf_map_flags_to_cap(map) & FMODE_CAN_READ))
+			goto error;
+		break;
+	case BPF_FUNC_map_update_elem:
+	case BPF_FUNC_map_delete_elem:
+		if (!(bpf_map_flags_to_cap(map) & FMODE_CAN_WRITE))
 			goto error;
 		break;
 	default:
@@ -2100,6 +2128,36 @@ static void reg_set_min_max(struct bpf_reg_state *true_reg,
 		true_reg->min_value = val;
 		true_reg->value_from_signed = value_from_signed;
 		break;
+	case BPF_JLT:
+		value_from_signed = false;
+		/* fallthrough */
+	case BPF_JSLT:
+		if (true_reg->value_from_signed != value_from_signed)
+			reset_reg_range_values(true_reg, 0);
+		if (false_reg->value_from_signed != value_from_signed)
+			reset_reg_range_values(false_reg, 0);
+		if (opcode == BPF_JLT)
+			true_reg->min_value = 0;
+		true_reg->max_value = val - 1;
+		true_reg->value_from_signed = value_from_signed;
+		false_reg->min_value = val;
+		false_reg->value_from_signed = value_from_signed;
+		break;
+	case BPF_JLE:
+		value_from_signed = false;
+		/* fallthrough */
+	case BPF_JSLE:
+		if (true_reg->value_from_signed != value_from_signed)
+			reset_reg_range_values(true_reg, 0);
+		if (false_reg->value_from_signed != value_from_signed)
+			reset_reg_range_values(false_reg, 0);
+		if (opcode == BPF_JLE)
+			true_reg->min_value = 0;
+		true_reg->max_value = val;
+		true_reg->value_from_signed = value_from_signed;
+		false_reg->min_value = val + 1;
+		false_reg->value_from_signed = value_from_signed;
+		break;
 	default:
 		break;
 	}
@@ -2180,6 +2238,36 @@ static void reg_set_min_max_inv(struct bpf_reg_state *true_reg,
 		true_reg->max_value = val;
 		true_reg->value_from_signed = value_from_signed;
 		break;
+	case BPF_JLT:
+		value_from_signed = false;
+		/* fallthrough */
+	case BPF_JSLT:
+		if (true_reg->value_from_signed != value_from_signed)
+			reset_reg_range_values(true_reg, 0);
+		if (false_reg->value_from_signed != value_from_signed)
+			reset_reg_range_values(false_reg, 0);
+		if (opcode == BPF_JLT)
+			false_reg->min_value = 0;
+		false_reg->max_value = val;
+		false_reg->value_from_signed = value_from_signed;
+		true_reg->min_value = val + 1;
+		true_reg->value_from_signed = value_from_signed;
+		break;
+	case BPF_JLE:
+		value_from_signed = false;
+		/* fallthrough */
+	case BPF_JSLE:
+		if (true_reg->value_from_signed != value_from_signed)
+			reset_reg_range_values(true_reg, 0);
+		if (false_reg->value_from_signed != value_from_signed)
+			reset_reg_range_values(false_reg, 0);
+		if (opcode == BPF_JLE)
+			false_reg->min_value = 0;
+		false_reg->max_value = val - 1;
+		false_reg->value_from_signed = value_from_signed;
+		true_reg->min_value = val;
+		true_reg->value_from_signed = value_from_signed;
+		break;
 	default:
 		break;
 	}
@@ -2239,7 +2327,8 @@ static int check_cond_jmp_op(struct bpf_verifier_env *env,
 	u8 opcode = BPF_OP(insn->code);
 	int err;
 
-	if (opcode > BPF_EXIT) {
+	if (opcode > BPF_JSLE || opcode == BPF_JA ||
+	    opcode == BPF_CALL || opcode == BPF_EXIT) {
 		verbose("invalid BPF_JMP opcode %x\n", opcode);
 		return -EINVAL;
 	}
@@ -2275,7 +2364,8 @@ static int check_cond_jmp_op(struct bpf_verifier_env *env,
 	dst_reg = &regs[insn->dst_reg];
 
 	/* detect if R == 0 where R was initialized to zero earlier */
-	if (BPF_SRC(insn->code) == BPF_K &&
+	if (BPF_CLASS(insn->code) == BPF_JMP &&
+	    BPF_SRC(insn->code) == BPF_K &&
 	    (opcode == BPF_JEQ || opcode == BPF_JNE) &&
 	    dst_reg->type == CONST_IMM && dst_reg->imm == insn->imm) {
 		if (opcode == BPF_JEQ) {
@@ -2300,22 +2390,25 @@ static int check_cond_jmp_op(struct bpf_verifier_env *env,
 	/* detect if we are comparing against a constant value so we can adjust
 	 * our min/max values for our dst register.
 	 */
-	if (BPF_SRC(insn->code) == BPF_X) {
-		if (regs[insn->src_reg].type == CONST_IMM)
+	if (BPF_CLASS(insn->code) == BPF_JMP) {
+		if (BPF_SRC(insn->code) == BPF_X) {
+			if (regs[insn->src_reg].type == CONST_IMM)
+				reg_set_min_max(&other_branch->regs[insn->dst_reg],
+						dst_reg, regs[insn->src_reg].imm,
+						opcode);
+			else if (dst_reg->type == CONST_IMM)
+				reg_set_min_max_inv(&other_branch->regs[insn->src_reg],
+						    &regs[insn->src_reg], dst_reg->imm,
+						    opcode);
+		} else {
 			reg_set_min_max(&other_branch->regs[insn->dst_reg],
-					dst_reg, regs[insn->src_reg].imm,
-					opcode);
-		else if (dst_reg->type == CONST_IMM)
-			reg_set_min_max_inv(&other_branch->regs[insn->src_reg],
-					    &regs[insn->src_reg], dst_reg->imm,
-					    opcode);
-	} else {
-		reg_set_min_max(&other_branch->regs[insn->dst_reg],
-					dst_reg, insn->imm, opcode);
+						dst_reg, insn->imm, opcode);
+		}
 	}
 
 	/* detect if R == 0 where R is returned from bpf_map_lookup_elem() */
-	if (BPF_SRC(insn->code) == BPF_K &&
+	if (BPF_CLASS(insn->code) == BPF_JMP &&
+	    BPF_SRC(insn->code) == BPF_K &&
 	    insn->imm == 0 && (opcode == BPF_JEQ || opcode == BPF_JNE) &&
 	    dst_reg->type == PTR_TO_MAP_VALUE_OR_NULL) {
 		/* Mark all identical map registers in each branch as either
@@ -2325,14 +2418,26 @@ static int check_cond_jmp_op(struct bpf_verifier_env *env,
 			      opcode == BPF_JEQ ? PTR_TO_MAP_VALUE : UNKNOWN_VALUE);
 		mark_map_regs(other_branch, insn->dst_reg,
 			      opcode == BPF_JEQ ? UNKNOWN_VALUE : PTR_TO_MAP_VALUE);
-	} else if (BPF_SRC(insn->code) == BPF_X && opcode == BPF_JGT &&
+	} else if (BPF_CLASS(insn->code) == BPF_JMP &&
+		   BPF_SRC(insn->code) == BPF_X && opcode == BPF_JGT &&
 		   dst_reg->type == PTR_TO_PACKET &&
 		   regs[insn->src_reg].type == PTR_TO_PACKET_END) {
 		find_good_pkt_pointers(this_branch, dst_reg);
-	} else if (BPF_SRC(insn->code) == BPF_X && opcode == BPF_JGE &&
+	} else if (BPF_CLASS(insn->code) == BPF_JMP &&
+		   BPF_SRC(insn->code) == BPF_X && opcode == BPF_JGE &&
 		   dst_reg->type == PTR_TO_PACKET_END &&
 		   regs[insn->src_reg].type == PTR_TO_PACKET) {
 		find_good_pkt_pointers(other_branch, &regs[insn->src_reg]);
+	} else if (BPF_CLASS(insn->code) == BPF_JMP &&
+		   BPF_SRC(insn->code) == BPF_X && opcode == BPF_JLT &&
+		   dst_reg->type == PTR_TO_PACKET_END &&
+		   regs[insn->src_reg].type == PTR_TO_PACKET) {
+		find_good_pkt_pointers(this_branch, &regs[insn->src_reg]);
+	} else if (BPF_CLASS(insn->code) == BPF_JMP &&
+		   BPF_SRC(insn->code) == BPF_X && opcode == BPF_JLE &&
+		   dst_reg->type == PTR_TO_PACKET &&
+		   regs[insn->src_reg].type == PTR_TO_PACKET_END) {
+		find_good_pkt_pointers(other_branch, dst_reg);
 	} else if (is_pointer_value(env, insn->dst_reg)) {
 		verbose("R%d pointer comparison prohibited\n", insn->dst_reg);
 		return -EACCES;
@@ -2586,9 +2691,16 @@ peek_stack:
 		goto check_state;
 	t = insn_stack[cur_stack - 1];
 
-	if (BPF_CLASS(insns[t].code) == BPF_JMP) {
+	if (BPF_CLASS(insns[t].code) == BPF_JMP ||
+	    BPF_CLASS(insns[t].code) == BPF_JMP32) {
 		u8 opcode = BPF_OP(insns[t].code);
 
+		if (BPF_CLASS(insns[t].code) == BPF_JMP32 &&
+		    (opcode == BPF_EXIT || opcode == BPF_CALL ||
+		     opcode == BPF_JA)) {
+			ret = -EINVAL;
+			goto err_free;
+		}
 		if (opcode == BPF_EXIT) {
 			goto mark_explored;
 		} else if (opcode == BPF_CALL) {
@@ -3064,9 +3176,15 @@ static int do_check(struct bpf_verifier_env *env)
 			if (err)
 				return err;
 
-		} else if (class == BPF_JMP) {
+		} else if (class == BPF_JMP || class == BPF_JMP32) {
 			u8 opcode = BPF_OP(insn->code);
 
+			if (class == BPF_JMP32 &&
+			    (opcode == BPF_CALL || opcode == BPF_JA ||
+			     opcode == BPF_EXIT)) {
+				verbose("invalid BPF_JMP32 opcode %x\n", opcode);
+				return -EINVAL;
+			}
 			if (opcode == BPF_CALL) {
 				if (BPF_SRC(insn->code) != BPF_K ||
 				    insn->off != 0 ||
@@ -3253,11 +3371,7 @@ static int replace_map_fd_with_map_ptr(struct bpf_verifier_env *env)
 			 * will be used by the valid program until it's unloaded
 			 * and all maps are released in free_used_maps()
 			 */
-			map = bpf_map_inc(map, false);
-			if (IS_ERR(map)) {
-				fdput(f);
-				return PTR_ERR(map);
-			}
+			bpf_map_inc(map);
 			env->used_maps[env->used_map_cnt++] = map;
 
 			fdput(f);
@@ -3562,7 +3676,7 @@ static void free_states(struct bpf_verifier_env *env)
 	kfree(env->explored_states);
 }
 
-int bpf_check(struct bpf_prog **prog, union bpf_attr *attr)
+int bpf_check(struct bpf_prog **prog, union bpf_attr *attr, bpfptr_t uattr)
 {
 	char __user *log_ubuf = NULL;
 	struct bpf_verifier_env *env;
