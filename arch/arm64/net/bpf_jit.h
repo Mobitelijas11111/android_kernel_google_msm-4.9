@@ -87,6 +87,16 @@
 /* Rt = Rn[0]; Rt2 = Rn[8]; Rn += 16; */
 #define A64_POP(Rt, Rt2, Rn)  A64_LS_PAIR(Rt, Rt2, Rn, 16, LOAD, POST_INDEX)
 
+/* Load/store exclusive */
+#define A64_LDXR(sf, Rt, Rn) \
+	(aarch64_insn_get_load_ex_value() | \
+	 (((sf) ? 3U : 2U) << 30) | (A64_ZR << 16) | (A64_ZR << 10) | \
+	 ((Rn) << 5) | (Rt))
+#define A64_STXR(sf, Rt, Rn, Rs) \
+	(aarch64_insn_get_store_ex_value() | \
+	 (((sf) ? 3U : 2U) << 30) | ((Rs) << 16) | (A64_ZR << 10) | \
+	 ((Rn) << 5) | (Rt))
+
 /* Add/subtract (immediate) */
 #define A64_ADDSUB_IMM(sf, Rd, Rn, imm12, type) \
 	aarch64_insn_gen_add_sub_imm(Rd, Rn, imm12, \
