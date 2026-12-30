@@ -92,6 +92,13 @@ static inline void ksu_kvfree(const void *buf)
  * counts used by the symbol-lookup supercall and policydb copies.
  */
 #define kvcalloc(n, size, flags) kzalloc((n) * (size), flags)
+static inline void *ksu_kvmalloc_array(size_t n, size_t size, gfp_t flags)
+{
+	if (size != 0 && n > SIZE_MAX / size)
+		return NULL;
+	return kvmalloc(n * size, flags);
+}
+#define kvmalloc_array ksu_kvmalloc_array
 #endif
 
 // https://elixir.bootlin.com/linux/v4.14.222/source/lib/string.c#L282
